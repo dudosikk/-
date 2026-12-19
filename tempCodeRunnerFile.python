@@ -1,0 +1,148 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.ticker import MultipleLocator, FuncFormatter
+
+# ==========================================
+# 1. ИСХОДНЫЕ ДАННЫЕ (GRACE-1)
+# ==========================================
+RZ = 6371.0                 # Радиус Земли, км
+h_p = 496.7                 # Высота перигея, км
+h_a = 520.7                 # Высота апогея, км
+mu = 398600.0               # Гравитационный параметр Земли, км^3/с^2
+
+# Геометрические параметры
+r_p = h_p + RZ              # 6867.7 км
+r_a = h_a + RZ              # 6891.7 км
+a = (r_a + r_p) / 2         # 6879.7 км
+e = (r_a - r_p) / (r_a + r_p) # 0.001744
+
+# Период и среднее движение
+T = 2 * np.pi * np.sqrt(a**3 / mu) # 5678.92 с
+n = 2 * np.pi / T                  # ~1.1064e-3 рад/с
+
+# Время (от 0 до T)
+t = np.linspace(0, T, 500)
+M = n * t # Средняя аномалия
+
+# ==========================================
+# 2. ФУНКЦИИ ЧИСЛЕННЫХ МЕТОДОВ
+# ==========================================
+def f(E, M, e):
+    return E - e * np.sin(E) - M
+
+# 1. Метод половинного деления
+def bisection(M, e, epsilon=1e-6):
+    a_bound, b_bound = 0, 2 * np.pi
+    k = 0
+    while (b_bound - a_bound) > epsilon:
+        x = (a_bound + b_bound) / 2
+        if f(x, M, e) == 0:
+            return x, k
+        elif f(x, M, e) * f(a_bound, M, e) < 0:
+            b_bound = x
+        else:
+            a_bound = x
+        k += 1
+    return (a_bound + b_bound) / 2, k
+
+# 2. Метод золотого сечения (для поиска корня на отрезке)
+def golden_section(M, e, epsilon=1e-6):
+    a_bound, b_bound = 0, 2 * np.pi
+    phi = (1 + np.sqrt(5)) / 2
+    k = 0
+    while (b_bound - a_bound) > epsilon:
+        x1 = b_bound - (b_bound - a_bound) / phi
+        x2 = a_bound + (b_bound - a_bound) / phi
+        if abs(f(x1, M, e)) < abs(f(x2, M, e)):
+            b_bound = x2
+        else:
+            a_bound = x1
+        k += 1
+    return (a_bound + b_bound) / 2, k
+
+# 3. Метод простых итераций
+def simple_iterations(M, e, epsilon=1e-6, max_iter=100):
+    E = M # Начальное приближение
+    for k in range(max_iter):
+        E_new = e * np.sin(E) + M
+        if abs(E_new - E) < epsilon:
+            return E_new, k + 1
+        E = E_new
+    return E, max_iter
+
+# 4. Метод Ньютона
+def newton(M, e, epsilon=1e-6, max_iter=100):
+    E = M
+    for k in range(max_iter):
+        f_val = f(E, M, e)
+        f_prime = 1 - e * np.cos(E)
+        E_new = E - f_val / f_prime
+        if abs(E_new - E) < epsilon:
+            return E_new, k + 1
+        E = E_new
+    return E, max_iter
+
+# Функция для расчета истинной аномалии
+def true_anomaly(E, e):
+    return 2 * np.arctan2(np.sqrt(1 + e) * np.sin(E / 2), np.sqrt(1 - e) * np.cos(E / 2))
+
+# ==========================================
+# 3. РАСЧЕТЫ И СРАВНЕНИЕ МЕТОДОВ
+# ==========================================
+methods = {
+    "Половинное деление": bisection,
+    "Золотое сечение": golden_section,
+    "Простые итерации": simple_iterations,
+    "Метод Ньютона": newton
+}
+
+results = {}
+print(f"Эксцентриситет: {e:.6f}")
+print(f"Период: {T:.2f} с ({T/60:.2f} мин)")
+print("-" * 40)
+
+for name, method in methods.items():
+    E_vals = []
+    k_vals = []
+    for m in M:
+        E, k = method(m, e)
+        E_vals.append(E)
+        k_vals.append(k)
+    
+    E_vals = np.array(E_vals)
+    results[name] = {
+        'E': E_vals,
+        'theta': true_anomaly(E_vals, e),
+        'avg_k': np.mean(k_vals)
+    }
+    print(f"{name:20}: среднее число итераций = {results[name]['avg_k']:.2f}")
+
+# ==========================================
+# 4. ПОСТРОЕНИЕ ГРАФИКОВ
+# ==========================================
+# Для примера построим график для метода Ньютона
+plt.figure(figsize=(10, 6))
+plt.plot(t, M, label='$M(t)$', color='#0dd4d6', linewidth=2)
+plt.plot(t, results["Метод Ньютона"]['E'], label='$E(t)$', color='#271e1e', linestyle='--')
+plt.plot(t, results["Метод Ньютона"]['theta'], label=r'$\theta(t)$', color='#760dd6')
+
+ax = plt.gca()
+ax.yaxis.set_major_locator(MultipleLocator(np.pi / 2))
+ax.yaxis.set_major_formatter(FuncFormatter(lambda val, pos: f"{int(val / np.pi)}π" if val % np.pi == 0 else f"{val / np.pi:.1f}π"))
+
+plt.xlabel("Время (t), с")
+plt.ylabel("Угол, рад")
+plt.title("Аномалии орбиты GRACE-1 (Метод Ньютона)")
+plt.legend()
+plt.grid(True, linestyle="--", linewidth=0.5)
+plt.show()
+
+# ДОПОЛНИТЕЛЬНЫЙ ГРАФИК: Разница между E(t) и M(t)
+# Это отличный способ показать нелинейность на почти круговой орбите!
+plt.figure(figsize=(10, 4))
+plt.plot(t, results["Метод Ньютона"]['E'] - M, color='red', linewidth=2)
+plt.xlabel("Время (t), с")
+plt.ylabel("Разница E - M, рад")
+plt.title("Отклонение эксцентрической аномалии от средней (для GRACE-1)")
+plt.grid(True, linestyle="--", linewidth=0.5)
+plt.show()
